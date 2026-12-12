@@ -10,111 +10,110 @@ class Node_Info(bpy.types.PropertyGroup):
     ng_name: bpy.props.StringProperty()
 
 def check_mat_nodes(mat):
-    '''Blender 5.0 will remove use_nodes'''
-    return (hasattr(mat, "use_nodes") and mat.use_nodes) and mat.node_tree and mat.node_tree.nodes
+    '''Check if material has a valid node tree'''
+    return mat and getattr(mat, "node_tree", None) and hasattr(mat.node_tree, "nodes") and mat.node_tree.nodes
+
+
+def get_all_node_trees():
+    """Collect all unique node trees in the current blend data."""
+    trees = set()
+    for ng in bpy.data.node_groups:
+        if ng and hasattr(ng, 'nodes'):
+            trees.add(ng)
+    for mat in bpy.data.materials:
+        if check_mat_nodes(mat):
+            trees.add(mat.node_tree)
+    for world in bpy.data.worlds:
+        if getattr(world, 'node_tree', None) and hasattr(world.node_tree, 'nodes'):
+            trees.add(world.node_tree)
+    for light in bpy.data.lights:
+        if getattr(light, 'node_tree', None) and hasattr(light.node_tree, 'nodes'):
+            trees.add(light.node_tree)
+    for scene in bpy.data.scenes:
+        if getattr(scene, 'node_tree', None) and hasattr(scene.node_tree, 'nodes'):
+            trees.add(scene.node_tree)
+    return trees
+
 
 @persistent
 def convert_to_nodegroup(dummy=None):
     geometrynodes, shadernodes = NodeLib.get_node_sets()
     shader_nodes = [node.__name__ for node in shadernodes]
     geometry_nodes = [node.__name__ for node in geometrynodes]
+    visited = set()
 
-    # Process Shader Nodes
-    for mat in bpy.data.materials:
-        if check_mat_nodes(mat):
-            search_noise_nodes(mat.node_tree, shader_nodes)
+    for tree in get_all_node_trees():
+        target_nodes = geometry_nodes if tree.type == 'GEOMETRY' else shader_nodes
+        search_noise_nodes(tree, target_nodes, visited)
 
-    # Process Geometry Nodes
-    for obj in bpy.data.objects:
-        if obj.modifiers:
-            for mod in obj.modifiers:
-                if mod.type == 'NODES' and mod.node_group and mod.node_group.nodes:
-                    search_noise_nodes(mod.node_group, geometry_nodes)
 
-def search_noise_nodes(node_tree , node_list):
-    for node in node_tree.nodes:
+def search_noise_nodes(node_tree, node_list, visited=None):
+    if not node_tree or not hasattr(node_tree, 'nodes') or not node_tree.nodes:
+        return
+    if visited is None:
+        visited = set()
+    if node_tree in visited:
+        return
+    visited.add(node_tree)
+
+    for node in list(node_tree.nodes):
         if node.type == 'GROUP':
-            if not node.node_tree or not node.node_tree.nodes:
-                continue
-            search_noise_nodes(node.node_tree , node_list)
-        if node.bl_idname in node_list:
+            if node.node_tree and hasattr(node.node_tree, 'nodes'):
+                search_noise_nodes(node.node_tree, node_list, visited)
+        elif node.bl_idname in node_list:
             process_node(node_tree, node)
 
-def search_noise_group(node_tree , nds:list , type:str = 'SHADER'):
-    if not node_tree.nodes:
+
+def search_noise_group(node_tree, nds: list, type: str = 'SHADER', visited=None):
+    if not node_tree or not hasattr(node_tree, 'nodes') or not node_tree.nodes:
         return
-    if type == 'SHADER':
-        for node in node_tree.nodes:
-            if node.type == 'GROUP':
-                if not node.node_tree or not node.node_tree.nodes:
-                    continue
-                if hasattr(node, 'Node_Info') and node.Node_Info.is_noise_node:
-                    itm = process_node_group(node_tree, node)
+    if visited is None:
+        visited = set()
+    if node_tree in visited:
+        return
+    visited.add(node_tree)
+
+    for node in list(node_tree.nodes):
+        if node.type == 'GROUP':
+            if hasattr(node, 'Node_Info') and node.Node_Info.is_noise_node:
+                itm = process_node_group(node_tree, node)
+                if itm:
                     nds.append(itm)
-                else:
-                    search_noise_group(node.node_tree , nds , type)
-            elif node.bl_idname == "NodeUndefined":
-                handle_legacy_nodes()
-    else:
-        for node in node_tree.nodes:
-            if node.type == 'GROUP':
-                if not node.node_tree or not node.node_tree.nodes:
-                    continue
-                if hasattr(node, 'Node_Info') and node.Node_Info.is_noise_node:
-                    itm = process_node_group(node_tree, node)
-                    nds.append(itm)
-                else:
-                    search_noise_group(node.node_tree , nds , type)
-            
+            elif node.node_tree and hasattr(node.node_tree, 'nodes'):
+                search_noise_group(node.node_tree, nds, type, visited)
+        elif node.bl_idname == "NodeUndefined":
+            handle_legacy_nodes()
+
+
 @persistent
 def convert_to_node(dummy=None):
     nds = []
-    # Process Shader Nodes
-    for mat in bpy.data.materials:
-        if check_mat_nodes(mat):
-            search_noise_group(mat.node_tree,nds)
-                
-    
-    # Process Geometry Nodes
-    for obj in bpy.data.objects:
-        if obj.modifiers:
-            for mod in obj.modifiers:
-                if mod.type == 'NODES' and mod.node_group and mod.node_group.nodes:
-                    search_noise_group(mod.node_group , nds , 'GEOMETRY')
+    visited = set()
+    for tree in get_all_node_trees():
+        tree_type = 'GEOMETRY' if tree.type == 'GEOMETRY' else 'SHADER'
+        search_noise_group(tree, nds, tree_type, visited)
 
     # Clean up unused node groups
-    for nd in bpy.data.node_groups:
+    for nd in list(bpy.data.node_groups):
         if nd.users == 0:
-            bpy.data.node_groups.remove(nd, do_unlink=True)
+            try:
+                bpy.data.node_groups.remove(nd, do_unlink=True)
+            except Exception:
+                pass
+
 
 @persistent
 def check_linked_nodes(dummy=None):
     """Check nodes when data is linked or appended."""
-    # Check Shader Nodes
-    for mat in bpy.data.materials:
-        if check_mat_nodes(mat):
-            for node in mat.node_tree.nodes:
-                if node.type == 'GROUP':
-                    if not node.node_tree or not node.node_tree.nodes:
-                        continue
-                    if hasattr(node, 'Node_Info') and node.Node_Info.is_noise_node:
-                        process_node_group(mat.node_tree, node)
-                    else:
-                        search_noise_group(node.node_tree , [])
-
-    # Check Geometry Nodes
-    for obj in bpy.data.objects:
-        if obj.modifiers:
-            for mod in obj.modifiers:
-                if mod.type == 'NODES' and mod.node_group and mod.node_group.nodes:
-                    for node in mod.node_group.nodes:
-                            if node.type == 'GROUP':
-                                if not node.node_tree or not node.node_tree.nodes:
-                                    continue
-                                if hasattr(node, 'Node_Info') and node.Node_Info.is_noise_node:
-                                    process_node_group(mod.node_group, node)
-                                else:
-                                    search_noise_group(node.node_tree , [])
+    visited = set()
+    for tree in get_all_node_trees():
+        tree_type = 'GEOMETRY' if tree.type == 'GEOMETRY' else 'SHADER'
+        for node in list(tree.nodes):
+            if node.type == 'GROUP':
+                if hasattr(node, 'Node_Info') and node.Node_Info.is_noise_node:
+                    process_node_group(tree, node)
+                elif node.node_tree and hasattr(node.node_tree, 'nodes'):
+                    search_noise_group(node.node_tree, [], tree_type, visited)
 
 
 # noise node to node group
@@ -133,7 +132,8 @@ def process_node(node_tree, node):
 
         new_node.Node_Info.is_noise_node = True
         new_node.Node_Info.bl_idname = node.bl_idname
-        new_node.Node_Info.ng_name = node.node_tree.name
+        if node.node_tree:
+            new_node.Node_Info.ng_name = node.node_tree.name
 
         if hasattr(node, 'dimension'):
             new_node.Node_Info.dimension = node.dimension
@@ -141,17 +141,27 @@ def process_node(node_tree, node):
         for input in node.inputs:
             new_input = new_node.inputs.get(input.name)
             if new_input:
-                new_input.default_value = input.default_value
+                try:
+                    new_input.default_value = input.default_value
+                except Exception:
+                    pass
                 if input.is_linked and input.links:
                     link_out = input.links[0].from_socket
-                    node_tree.links.new(link_out, new_input)
+                    try:
+                        node_tree.links.new(link_out, new_input)
+                    except Exception:
+                        pass
 
         for output in node.outputs:
             new_output = new_node.outputs.get(output.name)
             if new_output and output.is_linked and output.links:
                 for link in output.links:
+                    if hasattr(link, 'to_socket'):
                         link_in = link.to_socket
-                        node_tree.links.new(new_output, link_in)
+                        try:
+                            node_tree.links.new(new_output, link_in)
+                        except Exception:
+                            pass
 
         node_tree.nodes.remove(node)
         new_node.name = temp_name
@@ -159,11 +169,12 @@ def process_node(node_tree, node):
     except Exception as e:
         print(f"Error processing node {node.name}: {str(e)}")
 
+
 # node group to noise node
 def process_node_group(node_tree, node):
     try:
         if not hasattr(node, 'Node_Info'):
-            return
+            return None
 
         new_node = node_tree.nodes.new(node.Node_Info.bl_idname)
         new_node.parent = node.parent
@@ -177,10 +188,16 @@ def process_node_group(node_tree, node):
         for input in node.inputs:
             new_input = new_node.inputs.get(input.name)
             if new_input:
-                new_input.default_value = input.default_value
+                try:
+                    new_input.default_value = input.default_value
+                except Exception:
+                    pass
                 if input.is_linked and input.links:
                     link_out = input.links[0].from_socket
-                    node_tree.links.new(link_out, new_input)
+                    try:
+                        node_tree.links.new(link_out, new_input)
+                    except Exception:
+                        pass
 
         for output in node.outputs:
             new_output = new_node.outputs.get(output.name)
@@ -188,13 +205,17 @@ def process_node_group(node_tree, node):
                 for link in output.links:
                     if hasattr(link, 'to_socket'):
                         link_in = link.to_socket
-                        node_tree.links.new(new_output, link_in)
+                        try:
+                            node_tree.links.new(new_output, link_in)
+                        except Exception:
+                            pass
         node_tree.nodes.remove(node)
         new_node.name = temp_name
-        return (new_node.node_tree ,ng_name)
+        return (new_node.node_tree, ng_name) if hasattr(new_node, 'node_tree') else None
 
     except Exception as e:
         print(f"Error processing node group {node.name}: {str(e)}")
+        return None
 
 def replace_legacy_node(node_tree, node , shadernode_id):
     new_node = node_tree.nodes.new(shadernode_id)

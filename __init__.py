@@ -13,7 +13,7 @@ bl_info = {
     "name": "Noise Nodes",
     "description": "Advanced Noise Nodes for Blender's Shader and Geometry Nodes",
     "author": "haseebahmad295",
-    "version": (0, 6, 0),
+    "version": (0, 8, 5),
     "blender": (4, 0, 0),
     "location": "Node Editor > Add Menu",
     "warning": "This addon is still in development",
@@ -74,7 +74,7 @@ def register():
         # Add to menus
         bpy.types.NODE_MT_shader_node_add_all.append(menu_draw)
         bpy.types.NODE_MT_geometry_node_add_all.append(menu_draw)
-
+    
         # Register node classes
         geometry_nodes, shader_nodes = NodeLib.get_node_sets()
         for cls in geometry_nodes + shader_nodes:
@@ -97,27 +97,42 @@ def unregister():
             disable_override_node_wrangler()
         except:
             pass
-        # try:
-        ng_unregister()
-        # except Exception as e:
-        #     print(f"Noide Node Unregistration failed: {e}")
+
+        try:
+            ng_unregister()
+        except Exception as e:
+            print(f"Noise Node Unregistration failed: {e}")
 
         # Unregister nodes
         geometry_nodes, shader_nodes = NodeLib.get_node_sets()
         for cls in geometry_nodes + shader_nodes:
-            bpy.utils.unregister_class(cls)
+            try:
+                bpy.utils.unregister_class(cls)
+            except Exception:
+                pass
 
         # Remove from menus
-        bpy.types.NODE_MT_shader_node_add_all.remove(menu_draw)
-        bpy.types.NODE_MT_geometry_node_add_all.remove(menu_draw)
+        try:
+            bpy.types.NODE_MT_shader_node_add_all.remove(menu_draw)
+        except Exception:
+            pass
+        try:
+            bpy.types.NODE_MT_geometry_node_add_all.remove(menu_draw)
+        except Exception:
+            pass
 
         # Unregister classes
         Icon.unregister_icons()
-        bpy.utils.unregister_class(NODE_MT_category_noise)
-
+        try:
+            bpy.utils.unregister_class(NODE_MT_category_noise)
+        except Exception:
+            pass
 
         # Cleanup
-        bpy.app.translations.unregister(__name__)
+        try:
+            bpy.app.translations.unregister(__name__)
+        except Exception:
+            pass
 
     
 
