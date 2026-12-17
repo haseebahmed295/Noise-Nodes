@@ -15,22 +15,22 @@ def check_mat_nodes(mat):
 
 
 def get_all_node_trees():
-    """Collect all unique node trees in the current blend data."""
+    """Collect all unique editable (non-linked) node trees in the current blend data."""
     trees = set()
     for ng in bpy.data.node_groups:
-        if ng and hasattr(ng, 'nodes'):
+        if ng and ng.library is None and hasattr(ng, 'nodes'):
             trees.add(ng)
     for mat in bpy.data.materials:
-        if check_mat_nodes(mat):
+        if mat and mat.library is None and check_mat_nodes(mat):
             trees.add(mat.node_tree)
     for world in bpy.data.worlds:
-        if getattr(world, 'node_tree', None) and hasattr(world.node_tree, 'nodes'):
+        if world and world.library is None and getattr(world, 'node_tree', None) and hasattr(world.node_tree, 'nodes'):
             trees.add(world.node_tree)
     for light in bpy.data.lights:
-        if getattr(light, 'node_tree', None) and hasattr(light.node_tree, 'nodes'):
+        if light and light.library is None and getattr(light, 'node_tree', None) and hasattr(light.node_tree, 'nodes'):
             trees.add(light.node_tree)
     for scene in bpy.data.scenes:
-        if getattr(scene, 'node_tree', None) and hasattr(scene.node_tree, 'nodes'):
+        if scene and scene.library is None and getattr(scene, 'node_tree', None) and hasattr(scene.node_tree, 'nodes'):
             trees.add(scene.node_tree)
     return trees
 
@@ -38,8 +38,8 @@ def get_all_node_trees():
 @persistent
 def convert_to_nodegroup(dummy=None):
     geometrynodes, shadernodes = NodeLib.get_node_sets()
-    shader_nodes = [node.__name__ for node in shadernodes]
-    geometry_nodes = [node.__name__ for node in geometrynodes]
+    shader_nodes = {node.__name__ for node in shadernodes}
+    geometry_nodes = {node.__name__ for node in geometrynodes}
     visited = set()
 
     for tree in get_all_node_trees():
@@ -81,8 +81,6 @@ def search_noise_group(node_tree, nds: list, type: str = 'SHADER', visited=None)
                     nds.append(itm)
             elif node.node_tree and hasattr(node.node_tree, 'nodes'):
                 search_noise_group(node.node_tree, nds, type, visited)
-        elif node.bl_idname == "NodeUndefined":
-            handle_legacy_nodes()
 
 
 @persistent
@@ -92,14 +90,6 @@ def convert_to_node(dummy=None):
     for tree in get_all_node_trees():
         tree_type = 'GEOMETRY' if tree.type == 'GEOMETRY' else 'SHADER'
         search_noise_group(tree, nds, tree_type, visited)
-
-    # Clean up unused node groups
-    for nd in list(bpy.data.node_groups):
-        if nd.users == 0:
-            try:
-                bpy.data.node_groups.remove(nd, do_unlink=True)
-            except Exception:
-                pass
 
 
 @persistent
@@ -172,11 +162,17 @@ def process_node(node_tree, node):
 
 # node group to noise node
 def process_node_group(node_tree, node):
+    from .nodes.utils import Node
     try:
         if not hasattr(node, 'Node_Info'):
             return None
 
-        new_node = node_tree.nodes.new(node.Node_Info.bl_idname)
+        # Reuse the group's existing node_tree during init() to avoid rebuilding it from scratch
+        Node._reuse_nodetree = node.node_tree
+        try:
+            new_node = node_tree.nodes.new(node.Node_Info.bl_idname)
+        finally:
+            Node._reuse_nodetree = None
         new_node.parent = node.parent
         new_node.location = node.location
         temp_name = node.name

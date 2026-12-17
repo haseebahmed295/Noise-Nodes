@@ -5,12 +5,16 @@ from typing import List, Tuple, Type
 
 class NodeLib:
     BASE_DIR = Path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "nodes"))
+    _cache = None
         
     @staticmethod
     def get_node_sets() -> Tuple[List[Type], List[Type]]:
-        """Safely retrieve node definitions"""
+        """Safely retrieve node definitions (cached after first load)"""
+        if NodeLib._cache is not None:
+            return NodeLib._cache
         try:
-            return NodeLib()()
+            NodeLib._cache = NodeLib()()
+            return NodeLib._cache
         except Exception as e:
             print(f"Error loading node definitions: {e}")
             return [], []

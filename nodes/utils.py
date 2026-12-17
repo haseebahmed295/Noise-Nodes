@@ -2,6 +2,9 @@ import bpy
 
 
 class Node:
+    # Temporary reference used during node-group -> noise-node conversion to avoid rebuilding trees
+    _reuse_nodetree = None
+
     dimension: bpy.props.EnumProperty(
         name="Dimension",
         items=[
@@ -48,12 +51,15 @@ class Node:
         pass
 
     def getNodetree(self, name):
-        self.createNodetree(name)
+        if Node._reuse_nodetree is not None:
+            self.node_tree = Node._reuse_nodetree
+            return
 
-        if bpy.data.node_groups.find(name)==-1:
+        existing = bpy.data.node_groups.get(name)
+        if existing is None:
             self.createNodetree(name)
-        else:
-            self.node_tree=bpy.data.node_groups[name]
+            existing = bpy.data.node_groups.get(name)
+        self.node_tree = existing
 
     def addSocket(self, is_output, sockettype, name):
         if is_output == True:
@@ -93,7 +99,7 @@ class Node:
         setattr(prop, path_attr, value)
 
     def free(self):
-        if self.node_tree.users == 1:
+        if self.node_tree and self.node_tree.users == 1:
             bpy.data.node_groups.remove(self.node_tree, do_unlink=True)
 
 
